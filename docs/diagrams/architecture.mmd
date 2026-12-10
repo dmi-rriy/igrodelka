@@ -1,0 +1,31 @@
+flowchart TB
+  subgraph Client["📱 FRONT / CLIENT — PWA (frontend/)"]
+    direction LR
+    MIC["🎤 Голос<br/>Web Speech API"] --> UI["Экраны<br/>вход · создание · игра<br/>правка · лента"] --> ENG["engine.js<br/>движок квеста"]
+  end
+
+  subgraph Backend["🖥️ BACKEND — FastAPI (backend/app/)"]
+    direction TB
+    API["main.py — REST API /api/*<br/>auth.py: псевдоним + 3 картинки · ratelimit.py: лимиты"]
+    subgraph Pipeline["Конвейер генерации"]
+      direction LR
+      GEN["generator.py<br/>очередь · таймаут 40 с<br/>до 3 попыток"] --> VAL["validator.py + engine.py<br/>JSON-схема · перебор всех путей<br/>есть победа и проигрыш"] --> MOD["moderation.py<br/>контакты · ссылки<br/>стоп-лист"]
+    end
+    subgraph Storage["Данные"]
+      direction LR
+      DB[("SQLite<br/>users · games · events")]
+      THEMES[("themes/*.json<br/>темы отдельно от кода")]
+    end
+    API --> Pipeline
+    API --> Storage
+  end
+
+  subgraph AI["🤖 API AI"]
+    direction LR
+    GIGA["GigaChat API<br/>SDK gigachat · GigaChat-2"]
+    MOCK["Mock-генератор<br/>без ключа · для тестов"]
+  end
+
+  Client == "HTTPS · JSON · Bearer-токен" ==> API
+  GEN == "промпт + пример JSON" ==> GIGA
+  GEN -. "LLM_PROVIDER=mock" .-> MOCK
