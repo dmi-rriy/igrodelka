@@ -3,9 +3,11 @@
 Это НЕ нейросеть: он собирает квест из словаря темы (поле "mock" в themes/*.json),
 героя и цели. Интерфейс помечает такие игры значком «демо-генератор».
 MOCK_BROKEN=true — имитировать сломанный ответ (для проверки обработки сбоев).
+MOCK_DELAY_S=2   — имитировать долгую генерацию (для проверки очереди).
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import random
@@ -30,6 +32,9 @@ class MockProvider:
     name = "mock"
 
     async def generate_game_text(self, params: dict[str, Any], theme: dict[str, Any] | None) -> str:
+        delay = float(os.getenv("MOCK_DELAY_S", "0") or 0)  # имитация долгой генерации (для нагрузочной проверки)
+        if delay:
+            await asyncio.sleep(delay)
         if os.getenv("MOCK_BROKEN", "").lower() in {"1", "true", "yes"}:
             return "Извините, я не могу придумать игру {битый json"
         seed = f"{params.get('theme')}|{params.get('hero')}|{params.get('goal')}|{params.get('idea')}|{time.time_ns()}"
