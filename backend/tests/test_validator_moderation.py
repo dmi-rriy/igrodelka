@@ -64,6 +64,38 @@ def test_moderation_blocks(text):
     "Принцесса и дракон стали друзьями", "Собрать 3 звезды за 2 хода", "сыщица Варя",
     "Собери мандарины под ёлкой", "Хулиган-ветер унёс шапку", "Голые ветки качались", "Ёжик сделал педикюр",
     "Кот-астронавт Мурзик", "Скучная дорога", "Колючий стебель", "Попытка номер два",
+    "**Ура!** Победа", "Окта нашла **бутылку**", "**Уборка** в **лесу**", "5*3=15",
 ])
 def test_moderation_allows_normal_kid_text(text):
     assert check_text(text).ok
+
+
+def test_markdown_removed_from_game_texts():
+    raw = json.loads(json.dumps(EXAMPLE_GAME))
+    raw["scenes"][0]["text"] = "**Ура!** Бип нашёл __карту__"
+    game = normalize_game(raw)
+    assert game["scenes"][0]["text"] == "Ура! Бип нашёл карту"
+
+
+def _c(text, energy=0, stars=0, item=None):
+    effect = {"energy": energy, "stars": stars}
+    if item:
+        effect["addItem"] = item
+    return {"text": text, "effect": effect}
+
+
+def test_ease_game_makes_guessing_game_playable():
+    """Игра-угадайка из реального ответа GigaChat: 1 победный путь из 12."""
+    from app.validator import ease_game, win_share
+
+    raw = {"title": "Шарик ищет торт", "scenes": [
+        {"text": "Кухня", "choices": [_c("Шкафчики", -1), _c("Холодильник", item="след шоколада")]},
+        {"text": "Гостиная", "choices": [_c("Диван", -1), _c("Отпечатки", item="чашка чая"), _c("Запах", 1)]},
+        {"text": "Сад", "choices": [_c("Спрашивать", -1), _c("Доказательства", stars=2)]}],
+        "win": {"needItems": ["след шоколада", "чашка чая"], "minStars": 1, "text": "Победа"}, "lose": {"text": "Увы"}}
+    game = validate_llm_output(json.dumps(raw, ensure_ascii=False))
+    assert win_share(game) < 0.2
+    eased = ease_game(game, "normal")
+    assert win_share(eased) >= 0.2 and eased["meta"]["winPaths"] < eased["meta"]["paths"]
+    assert len(eased["win"]["needItems"]) == 1 and eased["win"]["minStars"] == 1  # звёзды вернулись
+    assert game["win"]["needItems"] == ["след шоколада", "чашка чая"]  # исходная игра не изменилась

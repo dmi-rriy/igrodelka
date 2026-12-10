@@ -55,6 +55,7 @@ def _text(value: Any, limit: int, what: str, problems: list[str]) -> str:
     if not isinstance(value, str) or not value.strip():
         problems.append(f"нет текста: {what}")
         return ""
+    value = re.sub(r"(\*\*|__|`)", "", value)  # markdown-выделение модели не нужно в детском интерфейсе
     value = re.sub(r"\s+", " ", value).strip()
     if len(value) > limit:
         cut = value[:limit]
@@ -167,6 +168,60 @@ def normalize_game(raw: dict[str, Any], difficulty: str = "normal") -> dict[str,
 
 # Желаемая доля победных путей: игра не должна быть ни невозможной, ни «без проигрыша».
 WIN_SHARE_TARGET = {"easy": 0.4, "normal": 0.25, "hard": 0.12}
+
+
+# Ниже этой доли побед игра считается слишком трудной и генератор пробует ещё раз
+MIN_WIN_SHARE = {"easy": 0.3, "normal": 0.2, "hard": 0.1}
+
+
+def win_share(game: dict[str, Any]) -> float:
+    meta = game.get("meta") or {}
+    return meta.get("winPaths", 0) / meta["paths"] if meta.get("paths") else 0.0
+
+
+def min_win_share(difficulty: str) -> float:
+    return MIN_WIN_SHARE.get(difficulty, MIN_WIN_SHARE["normal"])
+
+
+def ease_game(game: dict[str, Any], difficulty: str) -> dict[str, Any]:
+    """Слишком трудную игру делаем проходимее без новой генерации (это быстрее повтора на 10–15 с).
+    Шаги по очереди, пока доля побед не дойдёт до минимума, а проигрыш остаётся возможным:
+      1) снизить требование по звёздам до 0;
+      2) если нужно два предмета — оставить один (второй становится бонусом).
+    Возвращает новую игру (исходную не меняет)."""
+    target = min_win_share(difficulty)
+    current = json.loads(json.dumps(game))
+
+    def ok(candidate: dict[str, Any]) -> tuple[bool, dict[str, int]]:
+        result = outcomes(candidate)
+        return bool(result["win"] and result["lose"]), result
+
+    while current["win"]["minStars"] > 0 and win_share(current) < target:
+        trial = json.loads(json.dumps(current))
+        trial["win"]["minStars"] -= 1
+        valid, result = ok(trial)
+        if not valid:
+            break
+        current = _with_meta(trial, result)
+    if win_share(current) < target and len(current["win"]["needItems"]) > 1:
+        # оставляем предмет, который встречается в большем числе вариантов (его проще найти)
+        counts = {item: sum(c["effect"].get("addItem") == item for s in current["scenes"] for c in s["choices"])
+                  for item in current["win"]["needItems"]}
+        keep = max(current["win"]["needItems"], key=lambda item: counts[item])
+        trial = json.loads(json.dumps(current))
+        trial["win"]["needItems"] = [keep]
+        valid, result = ok(trial)
+        if valid:
+            current = _with_meta(trial, result)
+            # предмет убрали — возвращаем требование по звёздам, пока игра остаётся проходимой
+            while current["win"]["minStars"] < game["win"]["minStars"]:
+                trial = json.loads(json.dumps(current))
+                trial["win"]["minStars"] += 1
+                valid, result = ok(trial)
+                if not valid or result["win"] / (result["win"] + result["lose"]) < target:
+                    break
+                current = _with_meta(trial, result)
+    return current
 
 
 def _difficulty_of(game: dict[str, Any]) -> str:

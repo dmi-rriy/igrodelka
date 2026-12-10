@@ -21,7 +21,7 @@ GigaChat превращает идею в короткий квест из тр�
 | Сервер | Python 3.10+, FastAPI, Uvicorn |
 | Хранилище | SQLite (один файл, общий для всех пользователей) |
 | Генерация | GigaChat API через официальный SDK `gigachat`; офлайн mock-генератор для тестов |
-| Тесты | pytest (61 тест, в т.ч. HTTP-обмен с поддельным GigaChat API), браузерные прогоны на Playwright |
+| Тесты | pytest (69 тестов, в т.ч. HTTP-обмен с поддельным GigaChat API), браузерные прогоны на Playwright |
 
 ## Быстрый старт (5 минут)
 
@@ -68,7 +68,7 @@ docker run -p 8000:8000 --env-file backend/.env -v igrodelka-data:/data igrodelk
 | Переменная | По умолчанию | Смысл |
 |---|---|---|
 | `LLM_PROVIDER` | `auto` | `gigachat`, `mock` или `auto` (GigaChat, если задан ключ) |
-| `GIGACHAT_MODEL` | `GigaChat-2-Max` | Лучше всех держит JSON-формат. Если генерация медленная — `GigaChat-2-Pro` или `GigaChat-2` (Lite) |
+| `GIGACHAT_MODEL` | `GigaChat-2-Max` | Выбрана по замерам: 0 ошибок формата, ~9 с на игру. Доступны также `GigaChat-2-Pro`, `GigaChat-2` (Lite), `GigaChat-3-Ultra`, `GigaChat-3-Pro`, `GigaChat-3-Lightning` (`python check_gigachat.py --models`) |
 | `GIGACHAT_TEMPERATURE` | `0.9` | Разнообразие сюжетов |
 | `GENERATION_TIMEOUT_S` | `45` | Таймаут одного вызова модели |
 | `GENERATION_ATTEMPTS` | `3` | Попыток на одну игру (1 + 2 повтора); при неверном ключе повторов нет |
@@ -126,7 +126,7 @@ docker run -p 8000:8000 --env-file backend/.env -v igrodelka-data:/data igrodelk
   цифры (`0` → `о`), точки (`х.у.й`), звёздочки (`с*ка`), повторы букв (`сууука`);
 - проверяются ввод ребёнка, псевдоним, каждая сгенерированная игра и ещё раз игра перед публикацией;
 - второй уровень: в каждом запросе к GigaChat включён `profanity_check`, а ответ с `finish_reason=blacklist` отбрасывается;
-- стоп-лист проверен на ложные срабатывания: «мандарины», «хулиган», «голые ветки», «сухой сук» проходят.
+- стоп-лист проверен на ложные срабатывания: «мандарины», «хулиган», «голые ветки», «сухой сук», выделение `**Ура!**` проходят.
 
 Новые слова дописываются в `banned_words.txt`.
 
@@ -140,7 +140,7 @@ python -m pytest -v
 
 ### Результаты проверок
 
-Прогон 10.12.2026: `61 passed` на Python 3.11, 3.12 и 3.13 (чистая установка по `requirements.txt`).
+Прогон 11.12.2026: `69 passed` на Python 3.11, 3.12 и 3.13 (чистая установка по `requirements.txt`).
 Браузерные прогоны (Playwright, мобильный экран, несколько аккаунтов): основной цикл и 15 дополнительных сценариев — без ошибок в консоли.
 
 | Проверка | Ожидание | Результат | Где проверено |
@@ -156,6 +156,8 @@ python -m pytest -v
 | Сбой сети на 1-й попытке | Игра создана со 2-й попытки | ✅ | `test_second_attempt_succeeds` |
 | Генератор завис | Таймаут → сообщение и повтор | ✅ | `test_timeout_is_handled` |
 | Игру невозможно выиграть | Отклонена, не сохраняется | ✅ | `test_unbalanced_game_is_rejected` |
+| Игра-угадайка (1 победный путь из 12) | Облегчается без новой генерации: убирается лишнее требование → ≥20 % побед | ✅ | `test_ease_game_makes_guessing_game_playable` |
+| Слишком трудная игра | Повтор генерации; если все трудные — отдаётся самая проходимая, без ошибки | ✅ | `test_too_hard_game_is_retried`, `test_best_of_attempts_returned_instead_of_error` |
 | Телефон, @ник, ссылка, мат в идее | 400, генерация не запускается | ✅ | `test_contacts_and_bad_words_rejected_in_input` |
 | Контакты внутри игры | Публикация запрещена, в ленте игры нет | ✅ | `test_bad_game_is_not_published` |
 | Сломанный формат | Публикация запрещена | ✅ | `test_broken_format_is_not_published` |
@@ -169,7 +171,8 @@ python -m pytest -v
 | Стоп-лист не ловит обычные слова | «сухой сук», «кровать», «сыщица» проходят | ✅ | `test_moderation_allows_normal_kid_text` |
 | Полный цикл в браузере | Вход → создание → игра → правка (v2) → публикация → второй пользователь играет из ленты | ✅ | Playwright, скриншоты в `docs/screenshots/` |
 | Сценарии интерфейса | Своя тема, идея словами, отказ модерации, сбой генератора с повтором, вход со 2-го устройства, устаревшая сессия, нет микрофона → текст | ✅ | Playwright, 15 проверок |
-| Генерация на реальном GigaChat | Корректные разные игры | ⏳ заполнить | `python check_gigachat.py 5` |
+| Генерация на реальном GigaChat-2-Max (11.12.2026) | 5 разных тем → 5 разных корректных игр | ✅ 5/5 с первой попытки, в среднем 8.9 с, 34 % путей ведут к победе | `python check_gigachat.py 5 --full` |
+| Сравнение с GigaChat-3-Ultra (11.12.2026) | Та же проверка | ✅ 5/5, 8.4 с, 28 %; но 4 из 9 ответов с битым JSON (спасли повторы) → оставили Max | `GIGACHAT_MODEL=GigaChat-3-Ultra python check_gigachat.py 5 --full` |
 
 ## Соответствие требованиям кейса
 
@@ -184,7 +187,7 @@ python -m pytest -v
 | **ФТ-7** Темы отделены, расширение без переделки | `themes/*.json` + инструкция выше | `app/themes.py` |
 | ★ Голосовой ввод | Web Speech API → GigaChat выделяет тему, героя, цель; текстовый ввод сохранён | `viewVoice()` в `frontend/app.js` |
 | Таймаут, повтор, лимиты | 45 с на вызов, общий лимит 110 с, 3 попытки, очередь под 1 поток GigaChat, лимиты в час | `app/generator.py`, `app/ratelimit.py` |
-| Воспроизводимость | Версии зависимостей закреплены; Dockerfile; 61 автотест | `requirements.txt`, `Dockerfile`, `tests/` |
+| Воспроизводимость | Версии зависимостей закреплены; Dockerfile; 69 автотестов | `requirements.txt`, `Dockerfile`, `tests/` |
 
 ## Деплой (нужен HTTPS)
 
@@ -204,7 +207,7 @@ backend/
   themes/*.json        темы (ФТ-7)
   banned_words.txt     стоп-лист
   certs/               сюда кладётся сертификат Минцифры
-  tests/               pytest (61 тест, в т.ч. поддельный GigaChat API)
+  tests/               pytest (69 тестов, в т.ч. поддельный GigaChat API)
   check_gigachat.py    проверка подключения GigaChat
 frontend/              PWA: index.html, app.js, engine.js, styles.css, sw.js, manifest
 e2e/                   браузерные тесты Playwright

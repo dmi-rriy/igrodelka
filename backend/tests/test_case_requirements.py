@@ -271,3 +271,60 @@ def test_new_theme_is_picked_up_from_file(client, tmp_path):
 
         set_setting("themes_dir", str(BACKEND_DIR / "themes"))
         load_themes.cache_clear()
+
+
+# ---------- Контроль проходимости: слишком трудные игры ----------
+
+def _hard_game(title):
+    """Корректная, но трудная игра: предмет есть только в одном из трёх вариантов первой сцены."""
+    return {
+        "title": title,
+        "scenes": [
+            {"text": "Сцена 1", "choices": [
+                {"text": "Взять ключ", "effect": {"energy": -1, "addItem": "ключ"}},
+                {"text": "Отдохнуть", "effect": {"energy": 1}},
+                {"text": "Пойти дальше", "effect": {"stars": 1}}]},
+            {"text": "Сцена 2", "choices": [
+                {"text": "Рискнуть", "effect": {"energy": -2, "stars": 2}},
+                {"text": "Осторожно", "effect": {"stars": 1}},
+                {"text": "Бежать", "effect": {"energy": -1}}]},
+            {"text": "Сцена 3", "choices": [
+                {"text": "Прыгнуть", "effect": {"energy": -2, "stars": 1}},
+                {"text": "Подумать", "effect": {"stars": 1}},
+                {"text": "Ждать", "effect": {"energy": -1}}]},
+        ],
+        "win": {"needItems": ["ключ"], "minStars": 2, "text": "Победа"},
+        "lose": {"text": "Поражение"},
+    }
+
+
+def _easy_game(title):
+    game = _hard_game(title)
+    for scene in game["scenes"]:
+        scene["choices"][1]["effect"] = {"stars": 1, "addItem": "ключ"}
+    return game
+
+
+def test_too_hard_game_is_retried(client, monkeypatch):
+    h = register(client, "Проходимость")
+    answers = [_hard_game("Трудная"), _easy_game("Лёгкая")]
+
+    async def gen(*args, **kwargs):
+        return json.dumps(answers.pop(0), ensure_ascii=False)
+
+    monkeypatch.setattr(get_provider(), "generate_game_text", gen)
+    rec = client.post("/api/games", json={"theme": "space", "hero": "робот", "goal": "лететь"}, headers=h).json()
+    assert rec["attempts"] == 2 and rec["game"]["title"] == "Лёгкая"
+
+
+def test_best_of_attempts_returned_instead_of_error(client, monkeypatch):
+    h = register(client, "ЛучшаяИзТрёх")
+
+    async def gen(*args, **kwargs):
+        return json.dumps(_hard_game("Всегда трудная"), ensure_ascii=False)
+
+    monkeypatch.setattr(get_provider(), "generate_game_text", gen)
+    res = client.post("/api/games", json={"theme": "space", "hero": "робот", "goal": "лететь"}, headers=h)
+    assert res.status_code == 200, res.text
+    game = res.json()["game"]
+    assert outcomes(game)["win"] >= 1 and outcomes(game)["lose"] >= 1

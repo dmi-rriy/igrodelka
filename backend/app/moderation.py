@@ -57,6 +57,7 @@ def normalize_for_words(text: str) -> str:
 class ModerationResult:
     ok: bool
     reasons: list[str] = field(default_factory=list)
+    matches: list[str] = field(default_factory=list)  # что именно сработало — только для логов, ребёнку не показываем
 
     def message(self) -> str:
         return "Так нельзя: " + ", ".join(dict.fromkeys(self.reasons)) + ". Исправь, пожалуйста 🙂"
@@ -79,17 +80,21 @@ def _banned_words() -> list[tuple[str, bool]]:
     return out
 
 
-def _masked_hit(norm_text: str) -> bool:
-    for token in re.findall(r"[\w*#]+", norm_text):
+def _masked_hit(norm_text: str) -> str | None:
+    """Слова, где буквы заменены звёздочками: «с*ка», «б**дь».
+    Звёздочки по краям слова — это markdown-выделение (**Ура!**), а не маскировка: их отбрасываем.
+    Первая буква должна быть настоящей, масок — не больше двух и не больше половины слова."""
+    for raw in re.findall(r"[\w*#]+", norm_text):
+        token = raw.strip(MASK_CHARS)
         masks = sum(token.count(c) for c in MASK_CHARS)
-        if not masks or masks * 2 > len(token):
+        if not masks or masks > 2 or masks * 2 > len(token):
             continue
         for word, exact in _banned_words():
             if (exact and len(token) != len(word)) or len(token) < len(word):
                 continue
             if all(t in MASK_CHARS or t == w for t, w in zip(token, word)):
-                return True
-    return False
+                return f"{token}≈{word}"
+    return None
 
 
 @lru_cache(maxsize=1)
@@ -131,17 +136,23 @@ def check_text(text: str) -> ModerationResult:
         reasons.append("контакты и мессенджеры")
     cyr, lat = _banned_patterns()
     norm = normalize_for_words(text)
-    if any(p.search(norm) for p in cyr) or any(p.search(low) for p in lat) or _masked_hit(norm):
+    matches = [m.group(0) for p in cyr if (m := p.search(norm))] + [m.group(0) for p in lat if (m := p.search(low))]
+    masked = _masked_hit(norm)
+    if masked:
+        matches.append(masked)
+    if matches:
         reasons.append("грубые или недетские слова")
-    return ModerationResult(not reasons, reasons)
+    return ModerationResult(not reasons, reasons, matches)
 
 
 def check_many(texts: Iterable[str]) -> ModerationResult:
     reasons: list[str] = []
+    matches: list[str] = []
     for text in texts:
         result = check_text(text or "")
         reasons.extend(result.reasons)
-    return ModerationResult(not reasons, list(dict.fromkeys(reasons)))
+        matches.extend(result.matches)
+    return ModerationResult(not reasons, list(dict.fromkeys(reasons)), matches)
 
 
 def game_texts(game: dict[str, Any]) -> list[str]:

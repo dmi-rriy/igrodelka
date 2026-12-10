@@ -17,7 +17,7 @@ from .providers import get_provider
 from .providers.base import ProviderError
 from .providers.mock_provider import MockProvider
 from .themes import load_themes, public_themes
-from .validator import GameValidationError, extract_json, validate_llm_output
+from .validator import GameValidationError, ease_game, extract_json, min_win_share, validate_llm_output, win_share
 
 log = logging.getLogger("igrodelka.generator")
 _semaphore: asyncio.Semaphore | None = None
@@ -56,6 +56,7 @@ async def _call_limited(coro_factory):
 async def generate_game(params: dict[str, Any], theme: dict[str, Any] | None) -> dict[str, Any]:
     provider = get_provider()
     problems: list[str] = []
+    best: dict[str, Any] | None = None  # лучшая корректная игра среди попыток (по проходимости)
     started = time.monotonic()
     for attempt in range(1, settings.generation_attempts + 1):
         elapsed = time.monotonic() - started
@@ -67,9 +68,20 @@ async def generate_game(params: dict[str, Any], theme: dict[str, Any] | None) ->
             game = validate_llm_output(text, params.get("difficulty", "normal"))
             moderation = check_game(game)
             if not moderation.ok:
-                raise GameValidationError([f"модерация: {', '.join(moderation.reasons)}"])
-            log.info("generated ok: provider=%s attempt=%s %.1fs", provider.name, attempt, time.monotonic() - started)
-            return {"game": game, "provider": provider.name, "attempts": attempt}
+                log.warning("moderation matches: %s", moderation.matches)
+                raise GameValidationError([f"модерация: {', '.join(moderation.reasons)} {moderation.matches}"])
+            difficulty = params.get("difficulty", "normal")
+            if win_share(game) < min_win_share(difficulty):
+                game = ease_game(game, difficulty)
+            share = win_share(game)
+            if best is None or share > win_share(best["game"]):
+                best = {"game": game, "provider": provider.name, "attempts": attempt}
+            if share >= min_win_share(params.get("difficulty", "normal")):
+                log.info("generated ok: provider=%s attempt=%s share=%.0f%% %.1fs", provider.name, attempt, share * 100,
+                         time.monotonic() - started)
+                return {"game": game, "provider": provider.name, "attempts": attempt}
+            # Игра корректная, но слишком трудная для ребёнка — пробуем ещё раз, лучшую сохраняем
+            raise GameValidationError([f"слишком трудно: побеждают {share:.0%} путей"])
         except asyncio.TimeoutError:
             problems.append(f"попытка {attempt}: таймаут {settings.generation_timeout_s:.0f} с")
         except ProviderError as exc:
@@ -83,6 +95,11 @@ async def generate_game(params: dict[str, Any], theme: dict[str, Any] | None) ->
         except GameValidationError as exc:
             problems.append(f"попытка {attempt}: {exc}")
         log.warning("generation problem: %s", problems[-1])
+    if best is not None:
+        # все попытки дали корректные, но трудные игры — отдаём самую проходимую, а не ошибку
+        best["attempts"] = attempt
+        log.info("generated best-of: share=%.0f%% problems=%s", win_share(best["game"]) * 100, problems)
+        return best
     raise GenerationError("Волшебник задумался и не смог придумать игру. Попробуй ещё раз!", problems)
 
 
