@@ -21,7 +21,7 @@ GigaChat превращает идею в короткий квест из тр�
 | Сервер | Python 3.10+, FastAPI, Uvicorn |
 | Хранилище | SQLite (один файл, общий для всех пользователей) |
 | Генерация | GigaChat API через официальный SDK `gigachat`; офлайн mock-генератор для тестов |
-| Тесты | pytest (45 тестов), сквозной браузерный прогон на Playwright |
+| Тесты | pytest (61 тест, в т.ч. HTTP-обмен с поддельным GigaChat API), браузерные прогоны на Playwright |
 
 ## Быстрый старт (5 минут)
 
@@ -53,10 +53,12 @@ docker run -p 8000:8000 --env-file backend/.env -v igrodelka-data:/data igrodelk
    ```
    GIGACHAT_CREDENTIALS=ваш_ключ
    GIGACHAT_SCOPE=GIGACHAT_API_PERS
-   GIGACHAT_MODEL=GigaChat-2
+   GIGACHAT_MODEL=GigaChat-2-Max
    ```
-3. Установите сертификат НУЦ Минцифры (`russian_trusted_root_ca.cer` с [gosuslugi.ru/crt](https://www.gosuslugi.ru/crt))
-   и укажите путь в `GIGACHAT_CA_BUNDLE_FILE`. Только для локальной разработки можно временно поставить `GIGACHAT_VERIFY_SSL_CERTS=false`.
+3. Скачайте корневой сертификат НУЦ Минцифры `russian_trusted_root_ca_pem.crt` с [gosuslugi.ru/crt](https://www.gosuslugi.ru/crt),
+   положите в `backend/certs/` и укажите путь: `GIGACHAT_CA_BUNDLE_FILE=certs/russian_trusted_root_ca_pem.crt`.
+   Сертификат **добавляется** к стандартным (certifi), поэтому остальные HTTPS-соединения не ломаются.
+   Только для локальной разработки можно временно поставить `GIGACHAT_VERIFY_SSL_CERTS=false`.
 4. Проверьте подключение:
    ```bash
    cd backend && python check_gigachat.py 3
@@ -66,13 +68,16 @@ docker run -p 8000:8000 --env-file backend/.env -v igrodelka-data:/data igrodelk
 | Переменная | По умолчанию | Смысл |
 |---|---|---|
 | `LLM_PROVIDER` | `auto` | `gigachat`, `mock` или `auto` (GigaChat, если задан ключ) |
-| `GIGACHAT_MODEL` | `GigaChat-2` | Модель; можно `GigaChat-2-Pro`, `GigaChat-2-Max` |
+| `GIGACHAT_MODEL` | `GigaChat-2-Max` | Лучше всех держит JSON-формат. Если генерация медленная — `GigaChat-2-Pro` или `GigaChat-2` (Lite) |
 | `GIGACHAT_TEMPERATURE` | `0.9` | Разнообразие сюжетов |
-| `GENERATION_TIMEOUT_S` | `40` | Таймаут одного вызова модели |
-| `GENERATION_ATTEMPTS` | `3` | Попыток на одну игру (1 + 2 повтора) |
+| `GENERATION_TIMEOUT_S` | `45` | Таймаут одного вызова модели |
+| `GENERATION_ATTEMPTS` | `3` | Попыток на одну игру (1 + 2 повтора); при неверном ключе повторов нет |
+| `GENERATION_TOTAL_BUDGET_S` | `110` | Сколько максимум ребёнок ждёт игру с учётом всех повторов |
 | `LLM_CONCURRENCY` | `1` | Одновременных запросов к модели (у физлиц GigaChat — 1 поток) |
 | `GENERATIONS_PER_HOUR` | `15` | Лимит генераций на пользователя в час |
 | `PUBLISHES_PER_HOUR` | `10` | Лимит публикаций на пользователя в час |
+| `LOGINS_PER_10MIN_PER_NICK` | `8` | Попыток входа на один псевдоним (защита картинки-пароля) |
+| `REGISTRATIONS_PER_HOUR_PER_IP` / `LOGINS_PER_10MIN_PER_IP` | `60` / `100` | Щедрые: на площадке все за одним IP |
 | `DB_PATH` | `data/igrodelka.db` | Файл базы |
 
 ## Как добавить новую тему (без переделки приложения)
@@ -107,7 +112,7 @@ docker run -p 8000:8000 --env-file backend/.env -v igrodelka-data:/data igrodelk
 6. **Публикация.** Повторная проверка, после неё игра попадает в общую ленту.
 7. **Общая платформа.** Другой пользователь на своём устройстве открывает игру из ленты и играет.
 
-Подробнее: [архитектура](docs/architecture.md) · [правила игры](docs/game-rules.md).
+Подробнее: [архитектура](docs/architecture.md) ([PDF](docs/Архитектура_Игроделка.pdf)) · [правила игры](docs/game-rules.md).
 
 ## Архитектура
 
@@ -119,8 +124,9 @@ docker run -p 8000:8000 --env-file backend/.env -v igrodelka-data:/data igrodelk
 - телефоны, e-mail, ссылки и домены, @ники, мессенджеры, просьбы вида «напиши мне» и «мой адрес»;
 - стоп-лист: мат, взрослые темы, жестокость. Учитываются обходы: латиница вместо кириллицы (`xyй`),
   цифры (`0` → `о`), точки (`х.у.й`), звёздочки (`с*ка`), повторы букв (`сууука`);
-- проверяются ввод ребёнка, псевдоним, каждая сгенерированная игра и ещё раз игра перед публикацией.
-  У GigaChat дополнительно включён собственный фильтр.
+- проверяются ввод ребёнка, псевдоним, каждая сгенерированная игра и ещё раз игра перед публикацией;
+- второй уровень: в каждом запросе к GigaChat включён `profanity_check`, а ответ с `finish_reason=blacklist` отбрасывается;
+- стоп-лист проверен на ложные срабатывания: «мандарины», «хулиган», «голые ветки», «сухой сук» проходят.
 
 Новые слова дописываются в `banned_words.txt`.
 
@@ -134,7 +140,8 @@ python -m pytest -v
 
 ### Результаты проверок
 
-Прогон 10.12.2026: `45 passed`. Сквозной прогон в браузере (Playwright, два «телефона», два аккаунта) прошёл без ошибок в консоли.
+Прогон 10.12.2026: `61 passed` на Python 3.11, 3.12 и 3.13 (чистая установка по `requirements.txt`).
+Браузерные прогоны (Playwright, мобильный экран, несколько аккаунтов): основной цикл и 15 дополнительных сценариев — без ошибок в консоли.
 
 | Проверка | Ожидание | Результат | Где проверено |
 |---|---|---|---|
@@ -144,6 +151,8 @@ python -m pytest -v
 | Правка героя | Версия 2, новый герой в тексте сцен | ✅ | `test_edit_hero_creates_new_version_with_new_content` |
 | Правка сложности | Версия 2, другая стартовая энергия, без вызова ИИ | ✅ | `test_edit_difficulty_only_changes_start_energy_without_llm` |
 | Генератор вернул битый JSON | 3 попытки → понятное сообщение, `retry: true`, сервер жив | ✅ | `test_broken_json_is_retried_then_reported` |
+| Запрос к GigaChat по HTTP | OAuth (Basic + scope + RqUID), Bearer-токен, модель, `profanity_check`, system+user | ✅ | `test_request_format` (поддельный API) |
+| GigaChat: JSON в markdown-обёртке / битый / blacklist / 500 / 401 | Обёртка принимается; сбои — повторы; 401 — без бесполезных повторов | ✅ | `test_fenced_json_accepted`, `test_failures_handled` |
 | Сбой сети на 1-й попытке | Игра создана со 2-й попытки | ✅ | `test_second_attempt_succeeds` |
 | Генератор завис | Таймаут → сообщение и повтор | ✅ | `test_timeout_is_handled` |
 | Игру невозможно выиграть | Отклонена, не сохраняется | ✅ | `test_unbalanced_game_is_rejected` |
@@ -159,7 +168,23 @@ python -m pytest -v
 | Новая тема файлом | Появляется без изменения кода | ✅ | `test_new_theme_is_picked_up_from_file` |
 | Стоп-лист не ловит обычные слова | «сухой сук», «кровать», «сыщица» проходят | ✅ | `test_moderation_allows_normal_kid_text` |
 | Полный цикл в браузере | Вход → создание → игра → правка (v2) → публикация → второй пользователь играет из ленты | ✅ | Playwright, скриншоты в `docs/screenshots/` |
+| Сценарии интерфейса | Своя тема, идея словами, отказ модерации, сбой генератора с повтором, вход со 2-го устройства, устаревшая сессия, нет микрофона → текст | ✅ | Playwright, 15 проверок |
 | Генерация на реальном GigaChat | Корректные разные игры | ⏳ заполнить | `python check_gigachat.py 5` |
+
+## Соответствие требованиям кейса
+
+| Требование | Как выполнено | Где в коде |
+|---|---|---|
+| **ФТ-1** Простой вход без персональных данных | Псевдоним + 3 картинки из 9; ни email, ни телефона; модерация псевдонима | `app/auth.py`, экран входа |
+| **ФТ-2** Генерация; смена темы/цели меняет задания; некорректный ответ обрабатывается | GigaChat заполняет шаблон по теме, герою, цели, идее; валидатор + 3 попытки + «Попробовать ещё» | `app/generator.py`, `app/validator.py`, `app/prompts.py` |
+| **ФТ-3** Игра запускается, в неё можно играть; правка → новая версия | Движок квеста; «Изменить игру» → версия N+1 | `frontend/engine.js`, `POST /api/games/{id}/edit` |
+| **ФТ-4** Свобода замысла | Своя тема/герой/цель, идея словами или голосом; без банковских тем и рекламы | экраны создания, `POST /api/parse-idea` |
+| **ФТ-5** Общее хранилище и лента | SQLite на сервере, лента опубликованных игр; черновики видит только автор | `app/db.py`, `GET /api/feed` |
+| **ФТ-6** Проверка содержания | Контакты, ссылки, стоп-лист; проверка формата перед публикацией | `app/moderation.py`, `banned_words.txt`, `POST /publish` |
+| **ФТ-7** Темы отделены, расширение без переделки | `themes/*.json` + инструкция выше | `app/themes.py` |
+| ★ Голосовой ввод | Web Speech API → GigaChat выделяет тему, героя, цель; текстовый ввод сохранён | `viewVoice()` в `frontend/app.js` |
+| Таймаут, повтор, лимиты | 45 с на вызов, общий лимит 110 с, 3 попытки, очередь под 1 поток GigaChat, лимиты в час | `app/generator.py`, `app/ratelimit.py` |
+| Воспроизводимость | Версии зависимостей закреплены; Dockerfile; 61 автотест | `requirements.txt`, `Dockerfile`, `tests/` |
 
 ## Деплой (нужен HTTPS)
 
@@ -168,6 +193,9 @@ python -m pytest -v
 - VPS: `uvicorn` за nginx с сертификатом Let's Encrypt;
 - для демо с ноутбука: туннель, который выдаёт HTTPS-адрес до `localhost:8000`.
 
+После деплоя откройте `https://<адрес>/api/health`: должно быть `"provider": "gigachat"` и `"generatorReady": true`.
+Если `generatorReady: false`, в `generatorError` написана причина (например, не найден файл сертификата).
+
 ## Структура репозитория
 
 ```
@@ -175,10 +203,12 @@ backend/
   app/                 FastAPI: main, auth, generator, validator, engine, moderation, themes, db, providers/
   themes/*.json        темы (ФТ-7)
   banned_words.txt     стоп-лист
-  tests/               pytest
+  certs/               сюда кладётся сертификат Минцифры
+  tests/               pytest (61 тест, в т.ч. поддельный GigaChat API)
   check_gigachat.py    проверка подключения GigaChat
 frontend/              PWA: index.html, app.js, engine.js, styles.css, sw.js, manifest
-docs/                  архитектура, правила игры, схемы, скриншоты
+e2e/                   браузерные тесты Playwright
+docs/                  архитектура (md + PDF), правила игры, схемы, скриншоты
 Dockerfile
 ```
 
@@ -186,6 +216,7 @@ Dockerfile
 
 - Один жанр: квест из 3 сцен с выбором (так разрешено кейсом).
 - Модерация на правилах и стоп-листе, для продакшна нужна ML-модерация и ручная премодерация.
-- Голосовой ввод через Web Speech API работает в Chrome (Android, ПК); в Firefox и части браузеров iOS вместо него открывается ввод текстом.
+- Голосовой ввод через Web Speech API работает в Chrome (Android, ПК) и в Safari; распознавание идёт через сервер браузера (у Chrome — Google),
+  поэтому нужен интернет без блокировок этого сервиса. Где API нет (Firefox), открывается ввод текстом.
   Для продакшна распознавание можно перенести на сервер (например, SaluteSpeech).
 - «Картинка-пароль» (729 комбинаций) защищена лимитом попыток. Это компромисс между простотой для ребёнка и стойкостью.

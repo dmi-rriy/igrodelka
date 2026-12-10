@@ -31,10 +31,14 @@ def _sem() -> asyncio.Semaphore:
 
 
 class GenerationError(RuntimeError):
-    def __init__(self, message: str, details: list[str] | None = None, busy: bool = False):
+    """status=503 + retry — сбой генератора (покажем «Попробовать ещё»);
+    status=400 — проблема во вводе ребёнка (повтор не поможет, нужно исправить текст)."""
+
+    def __init__(self, message: str, details: list[str] | None = None, busy: bool = False, status: int = 503):
         super().__init__(message)
         self.details = details or []
         self.busy = busy
+        self.status = status
 
 
 async def _call_limited(coro_factory):
@@ -54,6 +58,10 @@ async def generate_game(params: dict[str, Any], theme: dict[str, Any] | None) ->
     problems: list[str] = []
     started = time.monotonic()
     for attempt in range(1, settings.generation_attempts + 1):
+        elapsed = time.monotonic() - started
+        if attempt > 1 and elapsed + settings.generation_timeout_s > settings.generation_total_budget_s:
+            problems.append(f"общий лимит времени {settings.generation_total_budget_s:.0f} с исчерпан")
+            break
         try:
             text = await _call_limited(lambda: provider.generate_game_text(params, theme))
             game = validate_llm_output(text, params.get("difficulty", "normal"))
@@ -66,7 +74,12 @@ async def generate_game(params: dict[str, Any], theme: dict[str, Any] | None) ->
             problems.append(f"попытка {attempt}: таймаут {settings.generation_timeout_s:.0f} с")
         except ProviderError as exc:
             problems.append(f"попытка {attempt}: {exc}")
-            await asyncio.sleep(min(2.0 * attempt, 4.0))
+            log.warning("generation problem: %s", problems[-1])
+            if not exc.retryable:
+                break
+            if attempt < settings.generation_attempts:
+                await asyncio.sleep(min(2.0 * attempt, 4.0))
+            continue
         except GameValidationError as exc:
             problems.append(f"попытка {attempt}: {exc}")
         log.warning("generation problem: %s", problems[-1])
@@ -77,7 +90,7 @@ async def parse_idea(text: str) -> dict[str, Any]:
     """Фраза ребёнка (голос или текст) → тема, герой, цель."""
     moderation = check_many([text])
     if not moderation.ok:
-        raise GenerationError(moderation.message())
+        raise GenerationError(moderation.message(), status=400)
     themes = public_themes()
     provider = get_provider()
     data: dict[str, Any] | None = None
@@ -104,5 +117,5 @@ async def parse_idea(text: str) -> dict[str, Any]:
         "idea": text.strip()[:200],
     }
     if not check_many(result.values()).ok:
-        raise GenerationError("Давай придумаем идею по-другому 🙂")
+        raise GenerationError("Давай придумаем идею по-другому 🙂", status=400)
     return result

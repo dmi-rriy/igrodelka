@@ -90,13 +90,16 @@ class MockProvider:
         }
         theme_id = next((tid for tid, words in keywords.items() if any(w in low for w in words) and tid in load_themes()), "custom")
         theme = load_themes().get(theme_id)
-        hero = next((h["title"] for h in (theme or {}).get("heroes", []) if h["title"].split()[0][:4] in low), None)
+        hero = next((h["title"] for h in (theme or {}).get("heroes", []) if any(len(w) > 3 and w[:4] in low for w in h["title"].split())), None)
+        # цель: та, чьё ключевое слово (по корню из 4 букв) встречается во фразе; иначе первая цель темы
+        goals = (theme or {}).get("goals", [])
+        goal = next((g["title"] for g in goals if any(len(w) > 3 and w[:4] in low for w in g["title"].split())), None)
         return json.dumps(
             {
                 "theme_id": theme_id,
                 "theme_title": theme["title"] if theme else "Моя тема",
                 "hero": hero or (theme["heroes"][0]["title"] if theme else "смелый герой"),
-                "goal": text.strip()[:80],
+                "goal": goal or (goals[0]["title"] if goals else "исполнить свою мечту"),
             },
             ensure_ascii=False,
         )

@@ -4,7 +4,12 @@ from typing import Any, Protocol
 
 
 class ProviderError(RuntimeError):
-    """Сбой внешнего API (сеть, авторизация, лимиты). Генератор сделает повтор."""
+    """Сбой внешнего API (сеть, лимиты, 5xx). Генератор сделает повтор.
+    retryable=False — повтор бесполезен (неверный ключ, нет доступа к модели): сразу сообщаем об ошибке."""
+
+    def __init__(self, message: str, retryable: bool = True):
+        super().__init__(message[:300])
+        self.retryable = retryable
 
 
 class Provider(Protocol):

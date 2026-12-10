@@ -79,6 +79,10 @@ def _item(value: Any) -> str | None:
     return value[:MAX_ITEM] or None
 
 
+def _key(item: str) -> str:
+    return item.lower().replace("ё", "е")
+
+
 def normalize_game(raw: dict[str, Any], difficulty: str = "normal") -> dict[str, Any]:
     problems: list[str] = []
     if not isinstance(raw, dict):
@@ -130,12 +134,15 @@ def normalize_game(raw: dict[str, Any], difficulty: str = "normal") -> dict[str,
     raw_win = raw.get("win") if isinstance(raw.get("win"), dict) else {}
     raw_lose = raw.get("lose") if isinstance(raw.get("lose"), dict) else {}
 
-    obtainable = {c["effect"].get("addItem") for s in scenes for c in s["choices"]} - {None}
-    need_items = []
-    for value in (raw_win.get("needItems") or [])[:2] if isinstance(raw_win.get("needItems"), list) else []:
+    # предмет из условия победы ищем среди тех, что можно получить (без учёта регистра и ё/е)
+    obtainable = {_key(c["effect"]["addItem"]): c["effect"]["addItem"] for s in scenes for c in s["choices"] if c["effect"].get("addItem")}
+    raw_need = raw_win.get("needItems") if isinstance(raw_win.get("needItems"), list) else []
+    need_items: list[str] = []
+    for value in raw_need[:2]:
         item = _item(value)
-        if item and item in obtainable and item not in need_items:
-            need_items.append(item)  # недостижимые предметы молча выбрасываем — это «починка»
+        found = obtainable.get(_key(item)) if item else None
+        if found and found not in need_items:
+            need_items.append(found)  # недостижимые предметы молча выбрасываем — это «починка»
 
     win = {
         "needItems": need_items,

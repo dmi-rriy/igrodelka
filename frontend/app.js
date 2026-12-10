@@ -62,8 +62,13 @@ async function api(path, { method = "GET", body, timeout = 20000 } = {}) {
     if (!res.ok) {
       let message = typeof data.detail === "string" ? data.detail : "Что-то пошло не так";
       if (Array.isArray(data.detail)) message = "Проверь, всё ли заполнено 🙂";
-      if (res.status === 401 && S.token && path !== "/api/login") logout(false);
-      throw new ApiError(res.status, message, data.retry || res.status >= 500);
+      if (res.status === 401 && S.token && path !== "/api/me") {
+        // сессия устарела: сразу на экран входа; промис не завершаем, чтобы вызывающий код не нарисовал ошибку поверх
+        logout(true);
+        toast("Нужно войти ещё раз");
+        return new Promise(() => {});
+      }
+      throw new ApiError(res.status, message, Boolean(data.retry ?? res.status >= 500));
     }
     return data;
   } catch (err) {
@@ -183,6 +188,7 @@ function logout(show = true) {
 // Главная
 // =========================================================
 function viewHome(push = true) {
+  if (!S.token) return viewAuth("login");
   if (push) go("home");
   render(
     `
@@ -245,9 +251,27 @@ function viewPickTheme() {
   );
 }
 
+// Для своей темы предлагаем универсальных героев и цели, чтобы не заставлять ребёнка печатать
+const GENERIC = {
+  heroes: [
+    { title: "смелый котёнок", emoji: "🐱" }, { title: "весёлый робот", emoji: "🤖" },
+    { title: "девочка-изобретательница", emoji: "👧" }, { title: "маленький дракончик", emoji: "🐲" },
+  ],
+  goals: [
+    { title: "найти сокровище", emoji: "💎" }, { title: "помочь другу", emoji: "🤝" },
+    { title: "спасти праздник", emoji: "🎉" }, { title: "разгадать тайну", emoji: "🔍" },
+  ],
+};
+
 function pickList(kind) {
+  const key = kind === "hero" ? "heroes" : "goals";
   const theme = themeById(S.draft.theme);
-  return (theme ? theme[kind === "hero" ? "heroes" : "goals"] : []) || [];
+  return (theme ? theme[key] : GENERIC[key]) || [];
+}
+
+function heroEmoji(draft) {
+  const all = [...(themeById(draft.theme)?.heroes || []), ...GENERIC.heroes];
+  return all.find((h) => h.title === draft.hero)?.emoji || "🦸";
 }
 
 function viewPickHero() {
@@ -295,7 +319,7 @@ function summaryHtml(draft, editable) {
     `<div class="line"><span class="emoji">${emoji}</span><div><small>${label}</small><b>${esc(value || "—")}</b></div>${editable ? `<button data-act="${act}">поменять</button>` : ""}</div>`;
   return `<div class="summary">
       ${line(themeEmoji(draft), "Тема", themeTitle(draft), "chTheme")}
-      ${line("🦸", "Герой", draft.hero, "chHero")}
+      ${line(heroEmoji(draft), "Герой", draft.hero, "chHero")}
       ${line("🎯", "Цель", draft.goal, "chGoal")}
       ${draft.idea ? line("💬", "Твоя идея", draft.idea, "chIdea") : ""}
     </div>`;
@@ -636,10 +660,8 @@ function viewEnd() {
 }
 
 function leaveGame() {
-  if (S.play && !S.play.finished && S.play.scene > 0 && !confirmLeave()) return;
   S.record?.mine ? viewHome() : viewFeed();
 }
-function confirmLeave() { return true; } // не используем window.confirm — он неудобен на телефонах
 
 async function publishGame() {
   viewLoading("Проверяем игру перед публикацией");

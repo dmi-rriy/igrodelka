@@ -13,6 +13,7 @@ from typing import Any
 from fastapi import Header, HTTPException
 
 from . import db
+from .config import settings
 from .moderation import check_text
 from .ratelimit import check_and_count
 
@@ -46,7 +47,7 @@ def validate_secret(secret: list[int]) -> list[int]:
 
 
 def register(nickname: str, secret: list[int], ip: str) -> dict[str, Any]:
-    check_and_count(f"ip:{ip}", "register", limit=10, window_s=3600, message="Слишком много новых игроков с этого устройства, подожди немного")
+    check_and_count(f"ip:{ip}", "register", limit=settings.registrations_per_hour_per_ip, window_s=3600, message="Слишком много новых игроков с этого устройства, подожди немного")
     nickname = validate_nickname(nickname)
     secret = validate_secret(secret)
     if db.query_one("SELECT id FROM users WHERE nick_key = ?", (nickname.lower(),)):
@@ -62,8 +63,8 @@ def register(nickname: str, secret: list[int], ip: str) -> dict[str, Any]:
 def login(nickname: str, secret: list[int], ip: str) -> dict[str, Any]:
     nickname = re.sub(r"\s+", " ", (nickname or "").strip())
     secret = validate_secret(secret)
-    check_and_count(f"nick:{nickname.lower()}", "login", limit=8, window_s=600, message="Много попыток входа. Отдохни 10 минут и попробуй снова")
-    check_and_count(f"ip:{ip}", "login", limit=30, window_s=600, message="Много попыток входа. Подожди немного")
+    check_and_count(f"nick:{nickname.lower()}", "login", limit=settings.logins_per_10min_per_nick, window_s=600, message="Много попыток входа. Отдохни 10 минут и попробуй снова")
+    check_and_count(f"ip:{ip}", "login", limit=settings.logins_per_10min_per_ip, window_s=600, message="Много попыток входа. Подожди немного")
     row = db.query_one("SELECT * FROM users WHERE nick_key = ?", (nickname.lower(),))
     if not row or not secrets.compare_digest(row["secret_hash"], _hash_secret(row["nickname"], secret)):
         raise HTTPException(401, "Псевдоним или картинки не подходят")

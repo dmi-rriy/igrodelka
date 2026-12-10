@@ -243,7 +243,8 @@ def test_parse_idea(client):
     h = register(client, "Голос")
     res = client.post("/api/parse-idea", json={"text": "хочу игру про ракету и далёкие планеты"}, headers=h).json()
     assert res["theme"] == "space" and res["hero"] and res["goal"]
-    assert client.post("/api/parse-idea", json={"text": "мой номер 89881234567"}, headers=h).status_code == 503
+    bad = client.post("/api/parse-idea", json={"text": "мой номер 89881234567"}, headers=h)
+    assert bad.status_code == 400 and bad.json()["retry"] is False
 
 
 # ---------- Темы отделены от кода (ФТ-7) ----------

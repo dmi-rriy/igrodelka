@@ -39,21 +39,27 @@ class Settings:
     # GigaChat
     gigachat_credentials: str = os.getenv("GIGACHAT_CREDENTIALS", "")
     gigachat_scope: str = os.getenv("GIGACHAT_SCOPE", "GIGACHAT_API_PERS")
-    gigachat_model: str = os.getenv("GIGACHAT_MODEL", "GigaChat-2")
+    gigachat_model: str = os.getenv("GIGACHAT_MODEL", "GigaChat-2-Max")
+    gigachat_base_url: str = os.getenv("GIGACHAT_BASE_URL", "")  # пусто = адрес по умолчанию из SDK
+    gigachat_auth_url: str = os.getenv("GIGACHAT_AUTH_URL", "")
     gigachat_verify_ssl: bool = _bool("GIGACHAT_VERIFY_SSL_CERTS", True)
     gigachat_ca_bundle: str = os.getenv("GIGACHAT_CA_BUNDLE_FILE", "")
     gigachat_temperature: float = float(os.getenv("GIGACHAT_TEMPERATURE", "0.9"))
 
     # Надёжность генерации
-    generation_timeout_s: float = float(os.getenv("GENERATION_TIMEOUT_S", "40"))
+    generation_timeout_s: float = float(os.getenv("GENERATION_TIMEOUT_S", "45"))
     generation_attempts: int = int(os.getenv("GENERATION_ATTEMPTS", "3"))  # 1 попытка + 2 повтора
+    generation_total_budget_s: float = float(os.getenv("GENERATION_TOTAL_BUDGET_S", "110"))  # ребёнок не ждёт дольше
     llm_concurrency: int = int(os.getenv("LLM_CONCURRENCY", "1"))  # у физлиц GigaChat = 1 поток
     queue_wait_s: float = float(os.getenv("QUEUE_WAIT_S", "60"))
 
     # Лимиты
     generations_per_hour: int = int(os.getenv("GENERATIONS_PER_HOUR", "15"))
     publishes_per_hour: int = int(os.getenv("PUBLISHES_PER_HOUR", "10"))
-    logins_per_minute_per_ip: int = int(os.getenv("LOGINS_PER_MINUTE_PER_IP", "20"))
+    # На площадке хакатона все сидят за одним IP (NAT) — лимиты по IP намеренно щедрые
+    registrations_per_hour_per_ip: int = int(os.getenv("REGISTRATIONS_PER_HOUR_PER_IP", "60"))
+    logins_per_10min_per_ip: int = int(os.getenv("LOGINS_PER_10MIN_PER_IP", "100"))
+    logins_per_10min_per_nick: int = int(os.getenv("LOGINS_PER_10MIN_PER_NICK", "8"))
 
     # Хранилище и пути
     db_path: str = os.getenv("DB_PATH", str(BACKEND_DIR / "data" / "igrodelka.db"))

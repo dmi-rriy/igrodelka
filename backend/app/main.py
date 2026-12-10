@@ -20,7 +20,7 @@ from .config import settings
 from .generator import GenerationError, generate_game, parse_idea
 from .moderation import check_game, check_many
 from .providers import get_provider
-from .ratelimit import check_and_count
+from .ratelimit import check_and_count, check_limit, count
 from .themes import get_theme, load_themes, public_themes
 from .validator import GameValidationError, rebalance_for_difficulty
 
@@ -119,14 +119,17 @@ def _public(record: dict[str, Any], user: dict[str, Any]) -> dict[str, Any]:
 @app.exception_handler(GenerationError)
 async def _generation_error(_: Request, exc: GenerationError):
     logging.getLogger("igrodelka").warning("generation failed: %s | %s", exc, exc.details)
-    return JSONResponse(status_code=503, content={"detail": str(exc), "retry": True, "busy": exc.busy})
+    return JSONResponse(status_code=exc.status, content={"detail": str(exc), "retry": exc.status >= 500, "busy": exc.busy})
 
 
 # ---------- API ----------
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "provider": get_provider().name, "themes": len(load_themes())}
+    provider = get_provider()
+    error = getattr(provider, "init_error", None)
+    return {"ok": True, "provider": provider.name, "generatorReady": error is None, "generatorError": error,
+            "themes": len(load_themes())}
 
 
 @app.get("/api/themes")
@@ -151,18 +154,21 @@ def me(user=Depends(auth.current_user)):
 
 @app.post("/api/parse-idea")
 async def api_parse_idea(body: IdeaIn, user=Depends(auth.current_user)):
-    check_and_count(f"user:{user['id']}", "idea", limit=settings.generations_per_hour * 2, window_s=3600,
-                    message="Волшебник устал слушать. Отдохни немного 🙂")
-    return await parse_idea(body.text)
+    check_limit(f"user:{user['id']}", "idea", limit=settings.generations_per_hour * 2, window_s=3600,
+                message="Волшебник устал слушать. Отдохни немного 🙂")
+    result = await parse_idea(body.text)
+    count(f"user:{user['id']}", "idea")
+    return result
 
 
 @app.post("/api/games")
 async def create_game(body: GameParams, user=Depends(auth.current_user)):
     params = body.model_dump()
     theme = _check_params(params)
-    check_and_count(f"user:{user['id']}", "generate", limit=settings.generations_per_hour, window_s=3600,
-                    message="Волшебник устал и отдыхает. Попробуй через час или поиграй в игры друзей!")
+    check_limit(f"user:{user['id']}", "generate", limit=settings.generations_per_hour, window_s=3600,
+                message="Волшебник устал и отдыхает. Попробуй через час или поиграй в игры друзей!")
     result = await generate_game(_prompt_params(params), theme)
+    count(f"user:{user['id']}", "generate")  # неудачные попытки лимит не тратят
     return _public(_save_game(user, secrets.token_urlsafe(8), 1, params, result), user)
 
 
@@ -188,9 +194,10 @@ async def edit_game(game_id: str, body: EditIn, user=Depends(auth.current_user))
         if game is not None:
             return _public(_save_game(user, old["familyId"], version, params, {"game": game, "provider": old["provider"]}), user)
 
-    check_and_count(f"user:{user['id']}", "generate", limit=settings.generations_per_hour, window_s=3600,
-                    message="Волшебник устал и отдыхает. Попробуй позже!")
+    check_limit(f"user:{user['id']}", "generate", limit=settings.generations_per_hour, window_s=3600,
+                message="Волшебник устал и отдыхает. Попробуй позже!")
     result = await generate_game(_prompt_params(params), theme)
+    count(f"user:{user['id']}", "generate")
     return _public(_save_game(user, old["familyId"], version, params, result), user)
 
 
@@ -257,7 +264,7 @@ def get_game(game_id: str, user=Depends(auth.current_user)):
 
 @app.post("/api/games/{game_id}/play")
 def count_play(game_id: str, user=Depends(auth.current_user)):
-    db.execute("UPDATE games SET plays = plays + 1 WHERE id = ?", (game_id,))
+    db.execute("UPDATE games SET plays = plays + 1 WHERE id = ? AND status = 'published' AND author_id != ?", (game_id, user["id"]))
     return {"ok": True}
 
 
