@@ -26,7 +26,7 @@ GigaChat превращает идею в короткий квест из тр�
 ## Быстрый старт (5 минут)
 
 ```bash
-git clone <ссылка-на-репозиторий> igrodelka
+git clone https://github.com/dmi-rriy/igrodelka.git igrodelka
 cd igrodelka/backend
 python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
