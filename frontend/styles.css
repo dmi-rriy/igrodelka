@@ -146,9 +146,11 @@ textarea { min-height: 96px; resize: vertical; }
 @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(255, 122, 89, 0.6); } 50% { box-shadow: 0 0 0 22px rgba(255, 122, 89, 0); } }
 
 #toast {
-  position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom)); transform: translateX(-50%) translateY(120px);
+  position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom));
+  transform: translateX(-50%) translateY(calc(100% + 40px + env(safe-area-inset-bottom)));
   background: var(--ink); color: #fff; padding: 12px 18px; border-radius: 14px; font-weight: 700; max-width: 90vw;
-  transition: transform 0.25s ease; z-index: 10; text-align: center;
+  opacity: 0; visibility: hidden; pointer-events: none;
+  transition: transform 0.25s ease, opacity 0.25s ease, visibility 0s linear 0.25s; z-index: 10; text-align: center;
 }
-#toast.show { transform: translateX(-50%) translateY(0); }
+#toast.show { transform: translateX(-50%) translateY(0); opacity: 1; visibility: visible; transition: transform 0.25s ease, opacity 0.25s ease; }
 .error-box { background: #fde4e4; color: #8f1d22; border-radius: 16px; padding: 12px 14px; font-weight: 700; }
