@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import json
 import re
+
+import json_repair
 from typing import Any
 
 from .engine import DIFFICULTY_ENERGY, outcomes
@@ -41,12 +43,20 @@ def extract_json(text: str) -> dict[str, Any]:
     candidate = cleaned[start : end + 1]
     for attempt in (candidate, re.sub(r",\s*([}\]])", r"\1", candidate)):  # 2-я попытка: убрать висячие запятые
         try:
-            data = json.loads(attempt)
+            data = json.loads(attempt, strict=False)  # strict=False: переносы строк внутри текста допустимы
             if isinstance(data, dict):
                 return data
         except json.JSONDecodeError:
             continue
-    raise GameValidationError(["JSON не разбирается"])
+    # 3-я попытка: «починка» типичных ошибок моделей — кавычки внутри текста, комментарии, обрезанный конец.
+    # Неполную игру всё равно отсеет normalize_game (нужно ровно 3 сцены и все поля).
+    try:
+        data = json_repair.loads(candidate)
+        if isinstance(data, dict) and data:
+            return data
+    except Exception:  # noqa: BLE001 — библиотека может бросить что угодно на мусоре
+        pass
+    raise GameValidationError([f"JSON не разбирается: {candidate[:120]!r}…"])
 
 
 # ---------- 2. Нормализация ----------

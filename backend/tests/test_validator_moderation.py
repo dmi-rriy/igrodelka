@@ -12,6 +12,22 @@ def test_extract_json_from_markdown_and_trailing_commas():
     assert extract_json(text) == {"a": 1, "b": [1, 2]}
 
 
+@pytest.mark.parametrize("broken", [
+    '{"a": "Конёк шепчет: "Рядом карта!"", "b": 1}',  # кавычки внутри текста
+    '{"a": "Конёк", // комментарий\n "b": 1}',          # комментарий
+    '{"a": "перенос\nстроки", "b": 1}',                # перенос строки внутри текста
+])
+def test_extract_json_repairs_typical_llm_mistakes(broken):
+    data = extract_json(broken)
+    assert data["b"] == 1 and isinstance(data["a"], str)
+
+
+def test_truncated_game_still_rejected():
+    text = json.dumps(EXAMPLE_GAME, ensure_ascii=False)
+    with pytest.raises(GameValidationError):
+        validate_llm_output(text[: len(text) // 2])  # обрезанный ответ чинится в JSON, но игра неполная
+
+
 def test_example_game_valid():
     game = validate_llm_output(json.dumps(EXAMPLE_GAME, ensure_ascii=False))
     assert game["meta"]["winPaths"] >= 1 and game["meta"]["paths"] > game["meta"]["winPaths"]

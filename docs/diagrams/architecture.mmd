@@ -9,7 +9,7 @@ flowchart TB
     API["main.py — REST API /api/*<br/>auth.py: псевдоним + 3 картинки · ratelimit.py: лимиты"]
     subgraph Pipeline["Конвейер генерации"]
       direction LR
-      GEN["generator.py<br/>очередь · таймаут 40 с<br/>до 3 попыток"] --> VAL["validator.py + engine.py<br/>JSON-схема · перебор всех путей<br/>есть победа и проигрыш"] --> MOD["moderation.py<br/>контакты · ссылки<br/>стоп-лист"]
+      GEN["generator.py<br/>очередь · таймаут 45 с<br/>до 3 попыток · лимит 110 с"] --> VAL["validator.py + engine.py<br/>JSON-схема + починка · перебор путей<br/>победа и проигрыш · проходимость"] --> MOD["moderation.py<br/>контакты · ссылки<br/>стоп-лист"]
     end
     subgraph Storage["Данные"]
       direction LR
@@ -22,7 +22,7 @@ flowchart TB
 
   subgraph AI["🤖 API AI"]
     direction LR
-    GIGA["GigaChat API<br/>SDK gigachat · GigaChat-2"]
+    GIGA["GigaChat API<br/>SDK gigachat · GigaChat-2-Max"]
     MOCK["Mock-генератор<br/>без ключа · для тестов"]
   end
 

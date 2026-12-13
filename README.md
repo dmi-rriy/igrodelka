@@ -20,8 +20,8 @@ GigaChat превращает идею в короткий квест из тр�
 | Клиент | PWA на чистом HTML/CSS/JavaScript (ES-модули, без сборки), Web Speech API, Service Worker |
 | Сервер | Python 3.10+, FastAPI, Uvicorn |
 | Хранилище | SQLite (один файл, общий для всех пользователей) |
-| Генерация | GigaChat API через официальный SDK `gigachat`; офлайн mock-генератор для тестов |
-| Тесты | pytest (69 тестов, в т.ч. HTTP-обмен с поддельным GigaChat API), браузерные прогоны на Playwright |
+| Генерация | GigaChat API через официальный SDK `gigachat` (модель GigaChat-2-Max), починка JSON — `json-repair`; офлайн mock-генератор для тестов |
+| Тесты | pytest (73 теста, в т.ч. HTTP-обмен с поддельным GigaChat API), браузерные прогоны на Playwright |
 
 ## Быстрый старт (5 минут)
 
@@ -45,6 +45,15 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 docker build -t igrodelka .
 docker run -p 8000:8000 --env-file backend/.env -v igrodelka-data:/data igrodelka
 ```
+
+### Демо-данные и показ с телефона
+
+```bash
+python seed_feed.py                 # 6 игр на разные темы от разных игроков (сервер должен быть запущен)
+ipconfig getifaddr en0              # IP компьютера → на телефоне в той же Wi-Fi: http://<IP>:8000
+```
+Для голосового ввода и установки PWA на телефоне нужен HTTPS: деплой или туннель
+(например, проброс порта 8000 во вкладке **Ports** в VS Code с видимостью **Public**).
 
 ## Настройка генератора (GigaChat)
 
@@ -140,7 +149,7 @@ python -m pytest -v
 
 ### Результаты проверок
 
-Прогон 11.12.2026: `69 passed` на Python 3.11, 3.12 и 3.13 (чистая установка по `requirements.txt`).
+Прогон 13.12.2026: `73 passed` на Python 3.11, 3.12 и 3.13 (чистая установка по `requirements.txt`).
 Браузерные прогоны (Playwright, мобильный экран, несколько аккаунтов): основной цикл и 15 дополнительных сценариев — без ошибок в консоли.
 
 | Проверка | Ожидание | Результат | Где проверено |
@@ -151,6 +160,7 @@ python -m pytest -v
 | Правка героя | Версия 2, новый герой в тексте сцен | ✅ | `test_edit_hero_creates_new_version_with_new_content` |
 | Правка сложности | Версия 2, другая стартовая энергия, без вызова ИИ | ✅ | `test_edit_difficulty_only_changes_start_energy_without_llm` |
 | Генератор вернул битый JSON | 3 попытки → понятное сообщение, `retry: true`, сервер жив | ✅ | `test_broken_json_is_retried_then_reported` |
+| Типичные ошибки JSON у модели (кавычки внутри текста, комментарии, переносы строк) | Ответ чинится без повторной генерации; обрезанная игра всё равно отклоняется | ✅ | `test_extract_json_repairs_typical_llm_mistakes`, `test_truncated_game_still_rejected` |
 | Запрос к GigaChat по HTTP | OAuth (Basic + scope + RqUID), Bearer-токен, модель, `profanity_check`, system+user | ✅ | `test_request_format` (поддельный API) |
 | GigaChat: JSON в markdown-обёртке / битый / blacklist / 500 / 401 | Обёртка принимается; сбои — повторы; 401 — без бесполезных повторов | ✅ | `test_fenced_json_accepted`, `test_failures_handled` |
 | Сбой сети на 1-й попытке | Игра создана со 2-й попытки | ✅ | `test_second_attempt_succeeds` |
@@ -187,7 +197,7 @@ python -m pytest -v
 | **ФТ-7** Темы отделены, расширение без переделки | `themes/*.json` + инструкция выше | `app/themes.py` |
 | ★ Голосовой ввод | Web Speech API → GigaChat выделяет тему, героя, цель; текстовый ввод сохранён | `viewVoice()` в `frontend/app.js` |
 | Таймаут, повтор, лимиты | 45 с на вызов, общий лимит 110 с, 3 попытки, очередь под 1 поток GigaChat, лимиты в час | `app/generator.py`, `app/ratelimit.py` |
-| Воспроизводимость | Версии зависимостей закреплены; Dockerfile; 69 автотестов | `requirements.txt`, `Dockerfile`, `tests/` |
+| Воспроизводимость | Версии зависимостей закреплены; Dockerfile; 73 автотеста | `requirements.txt`, `Dockerfile`, `tests/` |
 
 ## Деплой (нужен HTTPS)
 
@@ -207,8 +217,9 @@ backend/
   themes/*.json        темы (ФТ-7)
   banned_words.txt     стоп-лист
   certs/               сюда кладётся сертификат Минцифры
-  tests/               pytest (69 тестов, в т.ч. поддельный GigaChat API)
+  tests/               pytest (73 теста, в т.ч. поддельный GigaChat API)
   check_gigachat.py    проверка подключения GigaChat
+  seed_feed.py         заполнить ленту демо-играми через API
 frontend/              PWA: index.html, app.js, engine.js, styles.css, sw.js, manifest
 e2e/                   браузерные тесты Playwright
 docs/                  архитектура (md + PDF), правила игры, схемы, скриншоты
